@@ -1,0 +1,9 @@
+{
+  "name": "ocr-placas",
+  "version": "1.0.0",
+  "scripts": {
+    "treinar": "node src/treinar.js",
+    "reconhecer": "node src/reconhecer.js"
+  },
+  "dependencies": { "sharp": "0.33.5" }
+}

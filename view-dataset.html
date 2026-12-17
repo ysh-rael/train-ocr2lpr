@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Visualizar Dataset — OCR FE Engschrift</title>
+<style>
+:root{--ink:#111827;--muted:#6b7280;--line:#e5e7eb;--orange:#f97316;--panel:#fff}
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; margin: 0; background: #f3f4f6; color: var(--ink); }
+header { background: var(--ink); color: #fff; padding: 1rem 1.5rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 1.1rem; }
+header p { margin: 0; font-size: 0.85rem; color: #cbd5e1; }
+.container { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
+.step { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+.hidden { display: none !important; }
+h2 { font-size: 1rem; margin: 0 0 1rem 0; display: flex; align-items: center; gap: 0.5rem; }
+h2 .num { background: var(--orange); color: #fff; border-radius: 50%; width: 1.5rem; height: 1.5rem; display: grid; place-items: center; font-size: 0.85rem; font-weight: 700; flex-shrink: 0; }
+button { background: var(--ink); color: #fff; border: none; padding: 0.6rem 1rem; border-radius: 8px; cursor: pointer; font-size: 0.95rem; font-weight: 500; }
+button:hover { background: #1f2937; }
+button.secondary { background: #f3f4f6; color: var(--ink); }
+button.secondary:hover { background: #e5e7eb; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.alert { background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: 0.9rem; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 1rem; }
+.view-card { border: 1px solid var(--line); border-radius: 10px; padding: 0.5rem; background: #fff; display: flex; flex-direction: column; align-items: center; }
+.view-card .frame { position: relative; width: 100%; padding-top: 30%; background: #f9fafb; border-radius: 6px; overflow: hidden; }
+.view-card img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: fill; background: #f9fafb; display: block; }
+.view-card canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+.view-card .name { font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; margin-top: 0.4rem; width: 100%; color: #374151; }
+.view-card .count { font-size: 0.72rem; color: #2563eb; margin-top: 0.15rem; font-weight: 600; }
+.ok { background: #dcfce7; border: 1px solid #4ade80; color: #166534; padding: 0.75rem 1rem; border-radius: 8px; margin-top: 1rem; font-size: 0.9rem; }
+.err { background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.75rem; }
+code { background: #f3f4f6; padding: 0 0.2rem; border-radius: 4px; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Visualizar Dataset — OCR FE Engschrift</h1>
+  <p>Passo 5: abra <code>data/</code> (que contem <code>images/</code> e <code>labels/</code>) para conferir as imagens com os rotulos.</p>
+</header>
+<div class="container">
+  <div class="alert">
+    <strong>Como usar:</strong> clique em "Abrir pasta" e selecione <code>data/</code> (que contem <code>images/</code> e <code>labels/</code>). Os rotulos sao lidos de <code>data/labels/</code>. Cada linha do rotulo segue o formato <code>x1 y1 x2 y2 texto</code>, com coordenadas em pixels da imagem redimensionada.
+  </div>
+  <section class="step">
+    <h2><span class="num">5</span>Visualizar dataset</h2>
+    <button id="btnPickData">Abrir pasta data/ (contem images/ e labels/)</button>
+    <p id="viewInfo" class="muted" style="margin-top:0.5rem;"></p>
+    <div id="gallery"></div>
+  </section>
+</div>
+<script>
+function $(id){ return document.getElementById(id); }
+function isImage(name){ return /\.(jpe?g|png|webp|bmp|tiff?)$/i.test(name); }
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+
+async function pickFolder(){
+  let dirHandle = null;
+  let files = [];
+  let labelsMap = null;
+  let method = 'desconhecido';
+  let totalFiles = 0;
+  if(typeof showDirectoryPicker === 'function'){
+    try{
+      dirHandle = await showDirectoryPicker({ mode: 'read' });
+      let imagesDir, labelsDir;
+      try {
+        // Idealmente o usuario escolheu data/, que contem images/ e labels/
+        imagesDir = await dirHandle.getDirectoryHandle('images');
+        labelsDir = await dirHandle.getDirectoryHandle('labels');
+      } catch (err) {
+        // Talvez o usuario tenha escolhido imagens/ diretamente; rotulos ficam na pasta-irma labels/
+        try {
+          const parent = await dirHandle.getParent();
+          labelsDir = await parent.getDirectoryHandle('labels');
+          imagesDir = dirHandle;
+        } catch (err2) {
+          throw new Error('Selecione a pasta data/ contendo as subpastas images/ e labels/.');
+        }
+      }
+      const entries = await collectEntries(imagesDir, '');
+      totalFiles = entries.length;
+      const imgEntries = entries.filter(e => isImage(e.handle.name));
+      method = 'File System Access API';
+      for(const e of imgEntries){
+        const file = await e.handle.getFile();
+        files.push({ file, rel: e.handle.name, url: URL.createObjectURL(file) });
+      }
+      renderGallery(files, labelsDir, method, totalFiles);
+      return;
+    }catch(err){
+      console.warn('FSA falhou, usando fallback:', err);
+      if (err.message && err.message.includes('Selecione a pasta')) {
+        $('viewInfo').innerHTML = '<span style="color:#dc2626">' + esc(err.message) + '</span>';
+        return;
+      }
+    }
+  }
+  const r = await pickFolderInput();
+  files = r.files;
+  labelsMap = r.labelsMap;
+  totalFiles = r.total;
+  method = 'Selecao de arquivos';
+  renderGallery(files, null, method, totalFiles, labelsMap);
+}
+
+async function pickFolderInput(){
+  return new Promise(resolve=>{
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.setAttribute('webkitdirectory', '');
+    input.setAttribute('multiple', '');
+    input.onchange = ()=>{
+      const all = Array.from(input.files || []);
+      const files = [];
+      const labelsMap = new Map();
+      let pending = 0;
+      for(const f of all){
+        const rel = f.webkitRelativePath || f.name;
+        if(isImage(f.name)){
+          files.push({ file: f, rel, url: URL.createObjectURL(f) });
+        } else if(/\.txt$/i.test(f.name)){
+          pending++;
+          const reader = new FileReader();
+          reader.onload = ()=>{
+            labelsMap.set(rel.split('/').pop().replace(/\.[^/.]+$/, '.txt'), reader.result);
+            if(--pending === 0) resolve({ files, total: all.length, labelsMap });
+          };
+          reader.onerror = ()=>{
+            if(--pending === 0) resolve({ files, total: all.length, labelsMap });
+          };
+          reader.readAsText(f);
+        }
+      }
+      if(pending === 0) resolve({ files, total: all.length, labelsMap });
+    };
+    input.click();
+  });
+}
+
+async function renderGallery(files, labelsDir, method, totalFiles, labelsMap = null){
+  const gallery = $('gallery');
+  gallery.innerHTML = '';
+  const n = files.length;
+  let html = `${method} · ${n} imagem${n !== 1 ? 's' : ''} de ${totalFiles} arquivo${totalFiles !== 1 ? 's' : ''}`;
+  if(n === 0){
+    html += '<br><span style="color:#dc2626;font-size:.85rem">Nenhuma imagem encontrada. Use Chrome ou Edge e sirva via http://localhost (nao abra o .html diretamente como arquivo).</span>';
+  }
+  $('viewInfo').innerHTML = html;
+  for(const {file, rel, url} of files){
+    // Rotulos sao armazenados plano em data/labels/ (so o nome do arquivo), entao usa apenas o nome base.
+    const baseName = rel.split('/').pop().replace(/\.[^/.]+$/, '.txt');
+    let boxes = [];
+    let labelError = null;
+    try{
+      if(labelsMap && labelsMap.has(baseName)){
+        boxes = parseLabels(labelsMap.get(baseName));
+      } else if(labelsDir){
+        const lh = await labelsDir.getFile(baseName);
+        const text = await lh.text();
+        boxes = parseLabels(text);
+      } else {
+        labelError = new Error('pasta labels/ nao acessível');
+      }
+    }catch(err){
+      labelError = err;
+    }
+    renderCard(gallery, rel, url, boxes, labelError);
+  }
+}
+
+async function collectEntries(handle, rel){
+  const out = [];
+  for await(const entry of handle.values()){
+    const r = rel + entry.name;
+    if(entry.kind === 'directory'){
+      out.push(...await collectEntries(entry, r + '/'));
+    } else {
+      out.push({ handle: entry, rel: r });
+    }
+  }
+  return out;
+}
+
+function parseLabels(text){
+  const boxes = [];
+  for(const line of text.split(/\r?\n/)){
+    const t = line.trim();
+    if(!t) continue;
+    const parts = t.split(/\s+/);
+    if(parts.length < 5) continue;
+    const x1 = +parts[0], y1 = +parts[1], x2 = +parts[2], y2 = +parts[3];
+    if(!isFinite(x1) || !isFinite(y1) || !isFinite(x2) || !isFinite(y2)) continue;
+    boxes.push({ x1, y1, x2, y2, label: parts.slice(4).join(' ') });
+  }
+  return boxes;
+}
+
+function renderCard(gallery, rel, url, boxes, labelError){
+  const card = document.createElement('div');
+  card.className = 'view-card';
+  const countText = boxes.length + ' elemento' + (boxes.length !== 1 ? 's' : '');
+  card.innerHTML = `<div class="frame"><img alt="${esc(rel)}"><canvas></canvas>${labelError ? '<div class="count err">Sem rotulo: ' + esc(labelError.message) + '</div>' : ''}</div><div class="name">${esc(rel)}</div><div class="count">${countText}</div>`;
+  const img = card.querySelector('img');
+  const canvas = card.querySelector('canvas');
+  img.onload = () => {
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    drawBoxes(ctx, boxes);
+  };
+  img.src = url;
+  gallery.appendChild(card);
+}
+
+function drawBoxes(ctx, boxes){
+  ctx.save();
+  for(const b of boxes){
+    const x1 = b.x1, y1 = b.y1, x2 = b.x2, y2 = b.y2;
+    ctx.fillStyle = 'rgba(249,115,22,0.15)';
+    ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.font = 'bold 12px system-ui';
+    const m = ctx.measureText(b.label);
+    const tw = m.width + 8, th = 32;
+    let tx = x1, ty = y1 - th - 4;
+    if(ty < 0) ty = y2 + 4;
+    if(tx + tw > ctx.canvas.width) tx = ctx.canvas.width - tw;
+    if(ty + th > ctx.canvas.height) ty = ctx.canvas.height - th;
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(tx, ty, Math.max(tw, 40), th);
+    ctx.fillStyle = '#fff';
+    ctx.font = "bold 24px Arial";
+    ctx.fillText(b.label, tx + 5, ty + 24);
+  }
+  ctx.restore();
+}
+
+$('btnPickData').addEventListener('click', pickFolder);
+</script>
+</body>
+</html>

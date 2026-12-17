@@ -1,0 +1,12 @@
+src/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pycache/
+data/**/*.png
+data/**/*.jpg
+data/**/*.jpeg
+data/**/*.txt
+node_modules/
+README.pdf
+teste.jpg
