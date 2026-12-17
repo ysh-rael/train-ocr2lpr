@@ -2,6 +2,8 @@
 
 Projeto para treinar um modelo de OCR que reconhece a fonte **FE Engschrift** utilizada em placas de veiculos Mercosul. A imagem enviada ja vem recortada (apenas a regiao da placa); o sistema so le o conteudo e devolve o texto reconhecido, puro, sem regex nem nenhuma logica de filtragem.
 
+O projeto foi reescrito em **Node.js** e usa uma rede neural simples treinada com os caracteres rotulados em `data/images/` + `data/labels/`.
+
 ## Estrutura
 
 ```text
@@ -10,21 +12,29 @@ project/
 │   ├── images/          # imagens recortadas das placas (entrada do treinamento)
 │   └── labels/          # rotulos: um .txt por imagem, mesmo nome, extensao .txt
 ├── src/
-│   ├── train.py         # passo 6: treinamento (esqueleto)
-│   └── ocr.py           # passo 7: reconhecimento (esqueleto)
-├── requirements.txt
+│   ├── anotar.js        # anotacao automatica de imagens a partir do nome do arquivo
+│   ├── imagem.js        # leitura e recorte de imagens (sharp)
+│   ├── rede.js          # rede neural simples (treinamento e inferencia)
+│   ├── reconhecer.js    # reconhecimento de placas (segmentacao + classificacao)
+│   ├── treinar.js       # treinamento da rede neural com os rotulos
+│   └── aprovar.js       # aprovacao de anotacoes pendentes
+├── pesos.json           # pesos treinados (gerados pelo treino)
+├── package.json         # dependencias (sharp) e scripts npm
 ├── README.md
-├── create-dataset.html  # passos 2, 3 e 4
-└── view-dataset.html    # passo 5
+├── create-dataset.html  # passos 2, 3 e 4 (interface web de anotacao manual)
+└── view-dataset.html    # passo 5 (interface web de visualizacao)
 ```
 
 ## Como usar (etapas 1 a 5)
 
-1. **Estrutura de pastas** — ja criada: `data/images/`, `data/labels/`, `src/`.
-2. **Criar o dataset** — abra `create-dataset.html` em um navegador moderno (Chrome ou Edge recomendados), selecione a pasta com as imagens recortadas das placas e suas subpastas.
-3. **Anotar** — em cada imagem, arraste o mouse ao redor de cada elemento (letra) para criar uma caixa e informe o rotulo (texto) daquele elemento. Uma imagem pode ter varias caixas.
-4. **Salvar** — ao salvar, cada imagem e redimensionada para a resolucao definida nela (largura x altura em pixels), as marcacoes sao ajustadas proporcionalmente (mantendo a posicao correta) e os arquivos sao gravados em `data/images/` e `data/labels/`. Se o navegador nao permitir gravacao direta na pasta, o dataset e baixado como `.zip` para voce extrair em `data/`.
-5. **Visualizar** — abra `view-dataset.html`, selecione a pasta `data/` (que contem `images/` e `labels/`) e confira as imagens com os rotulos: cada elemento tem um retangulo laranja ao redor e o texto do rotulo exibido ao lado/acima do retangulo. Os rotulos sao lidos de `data/labels/`.
+1. **Instalar dependencias** — execute `npm install` na raiz do projeto (instala o `sharp`).
+2. **Estrutura de pastas** — ja criada: `data/images/`, `data/labels/`, `src/`.
+3. **Criar o dataset** — abra `create-dataset.html` em um navegador moderno (Chrome ou Edge recomendados), selecione a pasta com as imagens recortadas das placas e suas subpastas.
+4. **Anotar** — em cada imagem, arraste o mouse ao redor de cada elemento (letra) para criar uma caixa e informe o rotulo (texto) daquele elemento. Uma imagem pode ter varias caixas. Como alternativa, use a anotacao automatica: `node src/anotar.js <pasta> "<padrao>"` (ex.: `node src/anotar.js "/caminho/imagens" "CAM-{{placa}}.jpg"`).
+5. **Salvar** — ao salvar, cada imagem e redimensionada para a resolucao definida nela (largura x altura em pixels), as marcacoes sao ajustadas proporcionalmente (mantendo a posicao correta) e os arquivos sao gravados em `data/images/` e `data/labels/`. Se o navegador nao permitir gravacao direta na pasta, o dataset e baixado como `.zip` para voce extrair em `data/`.
+6. **Treinar** — `npm run treinar` (ou `node src/treinar.js`) treina a rede neural com os pares imagem + rotulo e grava os pesos em `pesos.json`. Opcoes: `--epocas=30`, `--amostras=200`, `--continuar`.
+7. **Reconhecer** — `npm run reconhecer -- <imagem>` (ou `node src/reconhecer.js <imagem>`) devolve o texto puro da placa, sem regex nem filtragem. Use `--label=arquivo.txt` para fornecer caixas prontas.
+8. **Visualizar** — abra `view-dataset.html`, selecione a pasta `data/` (que contem `images/` e `labels/`) e confira as imagens com os rotulos: cada elemento tem um retangulo laranja ao redor e o texto do rotulo exibido ao lado/acima do retangulo. Os rotulos sao lidos de `data/labels/`.
 
 ## Servidor local
 
@@ -38,10 +48,10 @@ Abra `http://localhost:8000/create-dataset.html` (ou `view-dataset.html`).
 
 ## Formato do arquivo de rotulo
 
-Cada linha de um arquivo `.txt` em `data/labels/` representa um elemento:
+Cada linha de um arquivo `.txt` em `data/labels/` representa um caractere:
 
 ```text
-x1 y1 x2 y2 texto
+x1 y1 x2 y2 C
 ```
 
 Exemplo:
@@ -52,37 +62,57 @@ Exemplo:
 82 40 115 78 1
 ```
 
-Coordenadas em pixels da imagem redimensionada (na resolucao definida para aquela imagem), origem no canto superior-esquerdo.
+Coordenadas em pixels da imagem (origem no canto superior-esquerdo, `x2`/`y2` exclusivos) e `C` e o caractere da fonte FE Engschrift (letra ou dígito). Um arquivo tem uma linha por caractere da placa.
 
-## Etapa 6 - Treinamento (`src/train.py`)
+## Etapa 6 - Treinamento (`src/treinar.js`)
 
-Converte o dataset de `data/images/` + `data/labels/` no formato do Tesseract
-(imagens `.tif` em escala de cinza + arquivos `.box` com origem no canto
-inferior-esquerdo) e executa o pipeline de treinamento:
-`unicharset_extractor` → `mftraining` → `cntraining` → `combine_tessdata`,
-gerando `model/fe_engschrift.traineddata`.
+Treina a rede neural com os pares de imagem + rotulo em `data/images/` + `data/labels/` e grava os pesos em `pesos.json`:
 
 ```bash
-python src/train.py --images data/images --labels data/labels --output model --lang fe_engschrift
+npm install
+npm run treinar
 ```
 
-Se as ferramentas de treinamento do Tesseract não estiverem instaladas, o
-script ainda gera todos os arquivos de entrada em `model/work/` e dois
-scripts para completar o treino manualmente: `commands.sh` (Linux/macOS) e
-`commands.bat` (Windows). Use o adequado ao seu ambiente.
-
-## Etapa 7 - Reconhecimento (`src/ocr.py`)
-
-Reconhece o texto em uma imagem recortada e devolve o texto puro, sem filtragem
-nem regex (linha única, `--psm 7`):
+Ou diretamente:
 
 ```bash
-python src/ocr.py dados/imagem_recortada.png --lang fe_engschrift
+node src/treinar.js [--epocas=30] [--amostras=200] [--continuar]
 ```
 
-Requisitos Python: `pip install -r requirements.txt` (além do binário do
-Tesseract-OCR instalado no sistema; as ferramentas de treinamento são
-necessárias apenas para a etapa 6).
+- `--epocas` — numero de épocas de treinamento (padrão: 30).
+- `--amostras` — amostras por classe por época (padrão: 200).
+- `--continuar` — continua o treinamento a partir de `pesos.json` existente (salva o anterior em `pesos.anterior.json`).
+
+A validacao separa 15% das imagens (que a rede nunca ve no treino). Ao final, os pesos sao gravados em `pesos.json`.
+
+## Etapa 7 - Reconhecimento (`src/reconhecer.js`)
+
+Reconhece o texto em uma imagem recortada e devolve o texto puro, sem filtragem nem regex:
+
+```bash
+npm run reconhecer -- dados/imagem_recortada.png
+```
+
+Ou diretamente:
+
+```bash
+node src/reconhecer.js <imagem> [--label=arquivo.txt]
+```
+
+- `<imagem>` — caminho da imagem da placa.
+- `--label=arquivo.txt` — opcional. Fornece caixas prontas (formato `x1 y1 x2 y2`, uma por linha) em vez de fazer a segmentacao automatica.
+
+A saida e um JSON com o texto reconhecido, confianca e as caixas de cada caractere:
+
+```json
+{
+  "texto": "QVU7D61",
+  "confianca": 0.942,
+  "chars": [...]
+}
+```
+
+Requisitos: `npm install` (instala o `sharp`). Nao depende do Tesseract-OCR.
 
 
 ---
